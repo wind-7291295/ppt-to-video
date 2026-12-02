@@ -1,20 +1,28 @@
-"""Seedance（火山方舟 / 即梦）视频生成 Provider（附录 B，默认实现）。
+"""Seedance（火山方舟）视频生成 Provider（附录 B，默认实现）。
 
 - 异步任务接口：POST /api/v3/contents/generations/tasks → 轮询 GET .../tasks/{id} → 拉取 video_url
 - 鉴权：Authorization: Bearer <ARK_API_KEY>（密钥仅存环境变量）
-- 幂等容错：429/5xx 由调用方（节点）按附录 B.4 退避重试
+- 口播画中画模式：人物图（reference_image）+ 幻灯片页图（reference_image）+ 本段 edge-tts
+  配音（reference_audio）；generate_audio=False，不使用模型自动配音，音轨以合片节点混流为准。
+- 单段时长按配音 audio_duration 自适应，裁剪到模型合法区间（Seedance 2.0：4~15s）。
+- 本地图片/音频转 base64 data URL 内联提交，无需对象存储（请求体 ≤64MB）。
 """
 from __future__ import annotations
 
-import os
+import base64
+import mimetypes
 from pathlib import Path
+from typing import Optional
 
 import httpx
 
 from ...config import settings
-from .base import VideoProvider, VideoResult
+from .base import ProviderFatalError, VideoProvider, VideoResult
 
 _ENDPOINT = "contents/generations/tasks"
+
+# 音频 data URL 的 MIME 需小写且与后缀对应
+_AUDIO_MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4"}
 
 
 class SeedanceProvider(VideoProvider):
@@ -31,34 +39,79 @@ class SeedanceProvider(VideoProvider):
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"}
 
+    def _raise_for_status(self, resp: httpx.Response) -> None:
+        """按方舟错误体区分：可重试（429/5xx）与致命（鉴权/未开通/不存在）。"""
+        if resp.status_code == 429:
+            raise RuntimeError("Seedance 限流(429)，请稍后重试")
+        try:
+            err = (resp.json() or {}).get("error") or {}
+        except Exception:  # noqa: BLE001
+            err = {}
+        code = err.get("code") or ""
+        msg = err.get("message") or resp.text[:200]
+        if resp.status_code in (401, 403):
+            raise PermissionError(f"Seedance 鉴权失败({resp.status_code})：核对 ARK_API_KEY（附录 B.4）")
+        if resp.status_code == 404:
+            if code == "ModelNotOpen":
+                raise ProviderFatalError(
+                    f"视频模型 {self.model} 尚未开通：请在方舟控制台「开通管理」开通后再试。{msg}"
+                )
+            raise ProviderFatalError(f"模型/接入点不存在或无权限: {self.model}。{msg}")
+        if resp.status_code >= 500:
+            raise RuntimeError(f"Seedance 服务端 {resp.status_code}: {msg}")
+        resp.raise_for_status()
+
     @staticmethod
-    def _to_external_url(path: str) -> str:
-        """本地素材转可访问 URL（附录 B.2 content.image_url/audio_url）。"""
+    def _to_data_url(path: str, kind: str) -> str:
+        """本地素材转 base64 data URL；公网 URL 原样透传。"""
         if path.startswith(("http://", "https://")):
             return path
-        base = settings.ark_upload_dir
-        if not base:
-            raise RuntimeError("素材为本地路径，请配置 ARK_UPLOAD_DIR（对象存储/静态资源可访问地址前缀）")
-        return f"{base.rstrip('/')}/{Path(path).name}"
+        p = Path(path)
+        if not p.is_file():
+            raise RuntimeError(f"输入素材不存在: {path}")
+        raw = p.read_bytes()
+        if kind == "audio":
+            mime = _AUDIO_MIME.get(p.suffix.lower()) or mimetypes.guess_type(str(p))[0] or "audio/mpeg"
+        else:
+            mime = mimetypes.guess_type(str(p))[0] or "image/png"
+        return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
 
-    def create_task(self, prompt: str, persona: str, bg: str, audio: str) -> str:
-        content = [{"type": "text", "text": prompt}]
+    def create_task(self, prompt: str, persona: str, bg: str, audio: str,
+                    duration: Optional[float] = None) -> str:
+        content: list[dict] = [{"type": "text", "text": prompt}]
         if persona:
-            content.append({"type": "image_url", "image_url": {"url": self._to_external_url(persona)}})
+            content.append({
+                "type": "image_url",
+                "image_url": {"url": self._to_data_url(persona, "image")},
+                "role": "reference_image",
+            })
         if bg:
-            content.append({"type": "image_url", "image_url": {"url": self._to_external_url(bg)}})
+            content.append({
+                "type": "image_url",
+                "image_url": {"url": self._to_data_url(bg, "image")},
+                "role": "reference_image",
+            })
         if audio:
-            content.append({"type": "audio_url", "audio_url": {"url": self._to_external_url(audio)}})
+            content.append({
+                "type": "audio_url",
+                "audio_url": {"url": self._to_data_url(audio, "audio")},
+                "role": "reference_audio",
+            })
+
+        target_duration = self.clamp_duration(
+            duration,
+            default=settings.video_duration,
+            minimum=settings.segment_min_seconds,
+            maximum=settings.segment_max_seconds,
+        )
         payload = {
             "model": self.model,
             "content": content,
-            "parameters": {
-                "size": "1920x1080",
-                "fps": 24,
-                "duration": settings.video_duration or 8,
-                "watermark": True,
-                "negative_prompt": "文字闪烁、画面抖动、肢体畸变",
-            },
+            # 关闭模型自动配音：人声以 edge-tts 合成的本段配音为准，避免两套声音重叠
+            "generate_audio": False,
+            "ratio": "16:9",
+            "duration": target_duration,
+            "watermark": True,
         }
         with httpx.Client(timeout=60) as client:
             resp = client.post(
@@ -66,13 +119,8 @@ class SeedanceProvider(VideoProvider):
                 headers=self._headers(),
                 json=payload,
             )
-            if resp.status_code in (401, 403):
-                raise PermissionError(f"Seedance 鉴权失败({resp.status_code})：核对 ARK_API_KEY（附录 B.4）")
-            if resp.status_code == 429:
-                raise RuntimeError("Seedance 限流(429)，请稍后重试")
-            resp.raise_for_status()
-        data = resp.json()
-        return data["id"]
+            self._raise_for_status(resp)
+        return resp.json()["id"]
 
     def query_status(self, task_id: str) -> VideoResult:
         with httpx.Client(timeout=30) as client:
@@ -88,7 +136,7 @@ class SeedanceProvider(VideoProvider):
         status = data.get("status", "queued")
         if status in ("queued", "running"):
             return VideoResult(status="running")
-        if status == "success":
+        if status in ("success", "succeeded"):
             url = ""
             for item in data.get("content", []):
                 if item.get("type") == "video_url":

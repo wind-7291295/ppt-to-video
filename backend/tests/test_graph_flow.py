@@ -115,8 +115,9 @@ class TestFullGraph:
         result = runner.execute(_valid_state(tmp_path))
         assert result["completed"] is True
         assert result["state"]["degraded"] is True
-        # 桩拆图为 2 页 → 两段（第1、2页）视频重试耗尽后都走静态兜底
-        assert result["state"]["degraded_segments"] == [1, 2]
+        # 桩拆图为 2 页；长讲稿按片拆分，所有分片重试耗尽后都走静态兜底
+        assert set(result["state"]["degraded_segments"]) == {1, 2}
+        assert len(result["state"]["degraded_segments"]) == len(result["state"]["scripts"])
         mirror = tmp_env["store"].get_task_mirror("t-int-1")
         # DEGRADED → SUCCEEDED 且携带 degraded 标记（§4.4）
         assert mirror["status"] == TaskStatus.DEGRADED

@@ -4,9 +4,11 @@
 """
 from __future__ import annotations
 
+import asyncio
 import io
-import tempfile
 import wave
+
+import edge_tts
 
 from .base import TTSProvider, TTSVoice
 
@@ -24,20 +26,22 @@ EDGE_VOICES: list[dict] = [
 class EdgeTTSProvider(TTSProvider):
     name = "edge_tts"
 
-    def synthesize(self, text: str, voice: str) -> bytes:
-        import edge_tts
-
+    @staticmethod
+    async def _collect(text: str, voice: str) -> bytes:
         communicate = edge_tts.Communicate(text, voice)
         data = bytearray()
-        # save() 需要文件路径，用临时文件换取字节流
-        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=True) as tmp:
-            import asyncio
-
-            asyncio.run(communicate.save(tmp.name))
-            tmp.flush()
-            with open(tmp.name, "rb") as fh:
-                data.extend(fh.read())
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio":
+                data.extend(chunk.get("data") or b"")
         return bytes(data)
+
+    def synthesize(self, text: str, voice: str) -> bytes:
+        # 直接流式收集音频字节，不落临时文件：
+        # Windows 上 NamedTemporaryFile 句柄未关闭时无法按路径再次打开，会 Errno 13。
+        data = asyncio.run(self._collect(text, voice))
+        if not data:
+            raise RuntimeError("edge-tts 未返回音频数据")
+        return data
 
     def voices(self) -> list[TTSVoice]:
         return [

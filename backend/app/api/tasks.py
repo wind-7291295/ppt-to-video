@@ -162,10 +162,9 @@ def resume_task(
     fix_data = {k: v for k, v in body.items() if k in _TASK_FIELDS and v}
     if not fix_data:
         return err(CODE_MISSING_INPUT, "resume 需提供至少一个补齐要素（ppt_path/persona_image/background_image/tts_choice）")
-    result = runner.resume(task_id, fix_data)
-    if result["completed"]:
-        return ok({"status": TaskStatus.SUCCEEDED, "task_id": task_id}, message="任务已完成")
-    return ok({"status": TaskStatus.WAITING_INPUT, "task_id": task_id}, message="已恢复执行，等待后续补齐")
+    # 后台续跑：立即返回，进度/结果经 SSE 推送（§9.2，避免长任务阻塞 HTTP）
+    runner.start_resume(task_id, fix_data)
+    return ok({"status": TaskStatus.RUNNING, "task_id": task_id}, message="已恢复执行")
 
 
 @router.get("/{task_id}/events")
@@ -210,8 +209,9 @@ async def task_events(
                 yield f"event: success\ndata: {payload}\n\n"
                 return
             elif status == TaskStatus.FAILED and status != last_status:
+                state = cur.get("state_json") if isinstance(cur.get("state_json"), dict) else {}
                 payload = json.dumps(
-                    {"error": cur.get("state_json") or "任务失败",
+                    {"error": (state or {}).get("error") or "任务失败",
                      "node": cur.get("current_node")},
                     ensure_ascii=False,
                 )

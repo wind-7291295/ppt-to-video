@@ -11,7 +11,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
+
+# 子进程 / 后续模块继承 UTF-8 模式（解释器启动前由启动脚本注入，此处兜底）
+os.environ.setdefault("PYTHONUTF8", "1")
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,10 +28,34 @@ from .memory.redis_memory import RedisMemory
 from .memory.sqlite_store import SqliteStore
 from .providers import get_registry
 
+# 强制标准输出/错误按 UTF-8 编码，避免中文日志在中文 Windows（GBK 控制台）下乱码
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    encoding="utf-8",
+    stream=sys.stdout,
 )
+
+
+def _reconfigure_logger_streams() -> None:
+    """兜底：把已挂到各 logger handler 上的流统一重配为 UTF-8。"""
+    seen: set[int] = set()
+    for _logger in logging.Logger.manager.loggerDict.values():
+        if not isinstance(_logger, logging.Logger):
+            continue
+        for _handler in _logger.handlers:
+            _stream = getattr(_handler, "stream", None)
+            if _stream is not None and hasattr(_stream, "reconfigure"):
+                if id(_stream) not in seen:
+                    _stream.reconfigure(encoding="utf-8", errors="replace")
+                    seen.add(id(_stream))
+
+
+_reconfigure_logger_streams()
 log = logging.getLogger("ppt2video.main")
 
 

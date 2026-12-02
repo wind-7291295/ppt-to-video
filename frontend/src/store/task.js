@@ -20,6 +20,7 @@ export const useTaskStore = defineStore('task', {
       this.current = task
       this.status = task?.status || ''
       this.missing = task?.missing || []
+      this.reasons = task?.error ? { error: task.error } : {}
       this.progress = task?.progress ?? 0
       this.node = task?.current_node || ''
       this.degraded = !!task?.degraded

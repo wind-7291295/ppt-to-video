@@ -188,6 +188,17 @@ class TaskRunner:
                 state=initial,
             )
 
+    def _fail_task(self, task_id: str, exc: Exception) -> None:
+        """节点异常收尾：FAILED + 错误写入 State 镜像（§4.4 / §10）。"""
+        mirror = self.store.get_task_mirror(task_id) or {}
+        state = dict(mirror.get("state_json") or {})
+        state["error"] = str(exc)
+        self.store.update_task_status(
+            task_id, TaskStatus.FAILED, current_node="", progress=MAX_PROGRESS,
+            missing=[], state=state,
+        )
+        self.memory.update_progress(task_id, MAX_PROGRESS, "failed", str(exc))
+
     def execute(self, initial: dict) -> dict:
         """全量执行（同步）。normal 完成返回 {completed: True, state}；HITL 挂起返回 {completed: False, state}。"""
         task_id = initial["task_id"]
@@ -225,6 +236,27 @@ class TaskRunner:
 
         threading.Thread(target=_run, name=f"task-{initial.get('task_id', '?')}", daemon=True).start()
 
+    def start_resume(self, task_id: str, fix_data: dict) -> None:
+        """HITL 恢复的后台执行入口（§9.2：POST resume 立即返回，SSE 继续推送进度）。
+
+        resume 内部会跑完后续拆图/讲稿/视频/合片节点，耗时可能远超 HTTP 超时，
+        因此不能同步阻塞请求；异常统一落 FAILED（§4.4）。
+        """
+        def _run():
+            try:
+                self.resume(task_id, fix_data)
+            except TaskCancelled:
+                pass  # 状态已置 CANCELLED
+            except Exception as exc:
+                log.exception("[%s] resume 执行失败 → FAILED", task_id)
+                self._fail_task(task_id, exc)
+
+        self.store.update_task_status(
+            task_id, TaskStatus.RUNNING, current_node=NodeName.VALIDATE,
+            progress=self._stage_progress(NodeName.VALIDATE), missing=[],
+        )
+        threading.Thread(target=_run, name=f"resume-{task_id}", daemon=True).start()
+
     def resume(self, task_id: str, fix_data: dict) -> dict:
         """HITL 恢复：Command(resume=补齐数据)（§4.2/§4.3）。"""
         with self._run_lock:
@@ -246,6 +278,10 @@ class TaskRunner:
                 self._mirror_interrupt(config, task_id)
                 snapshot = self.graph.get_state(config)
                 return {"completed": False, "state": dict(snapshot.values)}
+            except Exception as exc:
+                # 节点不可恢复错误：立即落 FAILED，避免任务永久卡在 RUNNING（§10）
+                self._fail_task(task_id, exc)
+                raise
 
     # ---------- 取消 / 过期 ----------
     def cancel(self, task_id: str, session_id: Optional[str] = None) -> None:

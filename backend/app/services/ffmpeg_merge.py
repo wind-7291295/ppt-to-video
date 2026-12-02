@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
 
 from ..config import settings
+
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
 class FFMergeError(Exception):
@@ -29,17 +32,34 @@ def run_ffmpeg(args: list[str], timeout: int = 600) -> None:
 
 
 def probe_duration(path: str) -> float:
-    """取媒体时长（秒）。"""
+    """取媒体时长（秒）。优先 ffprobe；缺失时用 ffmpeg -i 解析 stderr 的 Duration 行。"""
+    if not Path(path).is_file():
+        return 0.0
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        try:
+            proc = subprocess.run(
+                [ffprobe, "-v", "error", "-show_entries", "format=duration",
+                 "-of", "json", path],
+                capture_output=True, text=True, timeout=60,
+            )
+            data = json.loads(proc.stdout or "{}")
+            return float(data["format"]["duration"])
+        except Exception:
+            pass
+    # 无 ffprobe 兜底：ffmpeg -i 会在 stderr 打印 "Duration: HH:MM:SS.xx"
     try:
         proc = subprocess.run(
-            [_bin("ffprobe"), "-v", "error", "-show_entries", "format=duration",
-             "-of", "json", path],
-            capture_output=True, text=True, timeout=60,
+            [settings.ffmpeg_bin, "-i", path],
+            capture_output=True, text=True, timeout=30,
         )
-        data = json.loads(proc.stdout or "{}")
-        return float(data["format"]["duration"])
+        match = _DURATION_RE.search(proc.stderr or "")
+        if match:
+            h, m, s = match.groups()
+            return int(h) * 3600 + int(m) * 60 + float(s)
     except Exception:
-        return 0.0
+        pass
+    return 0.0
 
 
 def probe_size(path: str) -> int:
@@ -73,20 +93,20 @@ def build_static_segment(
     subtitle: Optional[str] = None,
     size: str = "1920x1080",
 ) -> str:
-    """降级兜底片段（§5.5 / §10）：静态背景图 + 配音 + 可选 drawtext 字幕。"""
+    """降级兜底片段（§5.5 / §10）：静态背景图 + 配音，输出统一规格 MP4。
+
+    说明：字幕烧录依赖 drawtext + 可用 CJK 字体，Windows 免安装 ffmpeg 下字体路径
+    解析不稳定，为保证降级链路一定能出片，此处不内嵌字幕；subtitle 参数保留兼容接口。
+    """
     if not Path(bg_image).is_file():
         raise FFMergeError(f"降级段背景图缺失: {bg_image}")
     duration = probe_duration(audio) or max(probe_duration(bg_image), 5.0)
-    vf = f"scale={size}:force_original_aspect_ratio=decrease,pad={size}:(ow-iw)/2:(oh-ih)/2"
-    if subtitle:
-        # 简单 drawtext 字幕（中文字体由容器内置思源黑体，附录 A 风险对策）
-        fontfile = shutil.which("NotoSansCJK-Regular.ttc")
-        safe = subtitle.replace("'", "").replace(":", "：")[:120]
-        vf = (
-            f"drawtext=text='{safe}':x=(w-tw)/2:y=h-th-60:fontsize=42:"
-            f"fontcolor=white:borderw=2:bordercolor=black@0.6"
-            + (f":fontfile='{fontfile}'" if fontfile else "")
-        )
+    # 统一缩放到目标尺寸并补边（宽高为偶数，满足 libx264 编码要求）
+    pad_w, pad_h = size.split("x")
+    vf = (
+        f"scale={size}:force_original_aspect_ratio=decrease,"
+        f"pad={pad_w}:{pad_h}:(ow-iw)/2:(oh-ih)/2:color=black"
+    )
     run_ffmpeg([
         "-loop", "1", "-i", bg_image, "-i", audio,
         "-vf", vf, "-t", f"{duration:.2f}",

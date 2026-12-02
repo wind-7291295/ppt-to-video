@@ -22,7 +22,7 @@ class FakeVideoProvider(VideoProvider):
         self.fail_times = fail_times
         self.calls = 0
 
-    def create_task(self, prompt, persona, bg, audio) -> str:
+    def create_task(self, prompt, persona, bg, audio, duration=None) -> str:
         self.calls += 1
         return f"fake-{self.calls}"
 

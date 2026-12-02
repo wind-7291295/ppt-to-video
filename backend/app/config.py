@@ -33,8 +33,13 @@ class Settings:
     # —— Seedance / 火山方舟（附录 B）——
     ark_api_key: str = ARK_API_KEY
     ark_url: str = os.environ.get("ARK_URL", "https://ark.cn-beijing.volces.com/api/v3")
-    ark_model: str = os.environ.get("ARK_MODEL", "seedance-1-5-pro")
+    ark_model: str = os.environ.get("ARK_MODEL", "doubao-seedance-2-0-260128")
     ark_upload_dir: str = os.environ.get("ARK_UPLOAD_DIR", "")  # 图片/音频的外部可访问地址前缀
+
+    # —— Seed3D（图生 3D，doubao-seed3d-2.0）——
+    seed3d_model: str = os.environ.get("SEED3D_MODEL", "doubao-seed3d-2-0-260328")
+    seed3d_subdivision: str = os.environ.get("SEED3D_SUBDIVISION", "medium")  # low / medium / high
+    seed3d_file_format: str = os.environ.get("SEED3D_FILE_FORMAT", "glb")     # glb / obj / usd / usdz
 
     # —— 视觉大模型（§5.3 看图生成讲稿，OpenAI 兼容端点）——
     vision_api_base: str = os.environ.get("VISION_API_BASE", "")
@@ -48,7 +53,10 @@ class Settings:
     max_image_size: int = int(os.environ.get("MAX_IMAGE_SIZE", str(20 * 1024 * 1024)))
     video_retry_max: int = int(os.environ.get("VIDEO_RETRY_MAX", "3"))          # ﾧ10
     video_timeout_s: int = int(os.environ.get("VIDEO_TIMEOUT_S", str(15 * 60)))  # 附录 B.3
-    video_duration: int = int(os.environ.get("VIDEO_DURATION", "8"))             # 单段时长秒，附录 B.2
+    video_duration: int = int(os.environ.get("VIDEO_DURATION", "8"))             # 单段兜底时长秒，附录 B.2
+    segment_min_seconds: int = int(os.environ.get("SEGMENT_MIN_SECONDS", "4"))  # 视频模型单段最小时长（Seedance 2.0 下限 4s）
+    segment_max_seconds: int = int(os.environ.get("SEGMENT_MAX_SECONDS", "15"))  # 视频模型单段最大时长（Seedance 2.0 上限 15s）
+    tts_chunk_chars: int = int(os.environ.get("TTS_CHUNK_CHARS", "50"))         # 单段讲稿按字符预算拆片（≈4~5 字/秒）
 
     # 派生路径（延迟计算）
     @property

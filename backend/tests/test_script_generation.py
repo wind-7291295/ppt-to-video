@@ -66,11 +66,12 @@ class TestScriptGeneration:
         result = script_generation(state)
         assert isinstance(result, Command)
         scripts = result.update["scripts"]
-        assert len(scripts) == 2
+        # 第 1 页备注 1 片；第 2 页视觉讲稿较长，按字符预算拆成 2 片
+        assert len(scripts) == 3
         assert scripts[0]["source"] == "note"
         assert scripts[0]["script_text"] == "这是备注原文 第二行"
         assert scripts[1]["source"] == "vision"           # 无备注 → 视觉 mock 生成
-        assert "Mock 讲稿" in scripts[1]["script_text"]
+        assert any("Mock 讲稿" in s["script_text"] for s in scripts[1:])
         # 配音落盘 + 时长记录
         for s in scripts:
             assert Path(s["tts_audio"]).exists()

@@ -127,8 +127,11 @@ class TestCreateTask:
         _wait_status(client, task_id, [TaskStatus.WAITING_INPUT])
         r = client.post(f"/api/tasks/{task_id}/resume",
                         json={"tts_choice": "mock_tts:silent-default"})
-        assert r.status_code == 200  # 仍是 WAITING_INPUT（补齐不全时继续挂起，不算失败）
-        assert r.json()["data"]["status"] == TaskStatus.WAITING_INPUT
+        assert r.status_code == 200  # 后台续跑立即返回，补齐不全时图内再次 interrupt
+        # 仍是 WAITING_INPUT（补齐不全时继续挂起，不算失败）
+        status = _wait_status(client, task_id, [TaskStatus.WAITING_INPUT])
+        assert status == TaskStatus.WAITING_INPUT
+        assert "persona_image" in client.get(f"/api/tasks/{task_id}").json()["data"]["missing"]
 
 
 class TestSseEvents:

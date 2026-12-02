@@ -12,6 +12,7 @@ from .video import (
     KlingProvider,
     MockVideoProvider,
     RunwayProvider,
+    Seed3DProvider,
     SeedanceProvider,
     VeoProvider,
     VideoProvider,
@@ -119,9 +120,16 @@ def build_registry(cfg: Settings) -> Registry:
     """依据配置构建注册表。Mock 模式无需任何外部密钥。"""
     reg = Registry()
 
-    # —— 视频 ——
+    # —— 视频 / 3D 生成 ——
     if cfg.mock_enabled:
         reg.register_video(MockVideoProvider(), default=True)
+    elif cfg.video_provider == "seed3d":
+        reg.register_video(Seed3DProvider(), default=True)
+        for cls in (SeedanceProvider, KlingProvider, RunwayProvider, VeoProvider):
+            try:
+                reg.register_video(cls())
+            except RuntimeError:
+                pass  # 未配置密钥的预留实现不注册（§5.6 预留）
     else:
         reg.register_video(SeedanceProvider(), default=True)
         for cls in (KlingProvider, RunwayProvider, VeoProvider):

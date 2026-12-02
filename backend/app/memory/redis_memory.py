@@ -149,10 +149,19 @@ class RedisMemory:
     # ---------- 最近任务（§6.2 LRU zset） ----------
     def push_recent(self, session_id: str, task_id: str) -> None:
         key = recent_key(session_id)
-        self._client.zadd_member(key, time.time(), task_id, TASK_TTL)
+        if isinstance(self._client, NullMemory):
+            self._client.zadd_member(key, time.time(), task_id, TASK_TTL)
+            return
+        # 真实 Redis：zadd 写入 + 截断最近 10 条 + 刷新 TTL（§6.2）
+        self._client.zadd(key, {task_id: time.time()})
+        self._client.zremrangebyrank(key, 0, -(RECENT_LIMIT + 1))
+        self._client.expire(key, TASK_TTL)
 
     def list_recent(self, session_id: str, limit: int = RECENT_LIMIT) -> list[str]:
-        return self._client.zrange_desc(recent_key(session_id), 0, limit - 1)
+        key = recent_key(session_id)
+        if isinstance(self._client, NullMemory):
+            return self._client.zrange_desc(key, 0, limit - 1)
+        return self._client.zrevrange(key, 0, limit - 1)
 
     # ---------- 清理 ----------
     def clear_task(self, task_id: str) -> None:

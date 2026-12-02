@@ -133,7 +133,11 @@ class SqliteStore:
         progress: Optional[float] = None,
         missing: Optional[list] = None,
         state: Optional[dict] = None,
+        error: Optional[str] = None,
     ) -> None:
+        if error is not None:
+            state = dict(state or {})
+            state["error"] = error
         sets, params = ["status=?", "updated_at=datetime('now')"], [status]
         if current_node is not None:
             sets.append("current_node=?")

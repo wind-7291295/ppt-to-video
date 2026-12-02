@@ -17,7 +17,8 @@ from .base import VideoProvider, VideoResult
 class MockVideoProvider(VideoProvider):
     name = "mock_video"
 
-    def create_task(self, prompt: str, persona: str, bg: str, audio: str) -> str:
+    def create_task(self, prompt: str, persona: str, bg: str, audio: str,
+                    duration: float | None = None) -> str:
         return f"mock-{uuid.uuid4().hex[:12]}"
 
     def query_status(self, task_id: str) -> VideoResult:

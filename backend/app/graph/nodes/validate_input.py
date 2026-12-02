@@ -40,7 +40,9 @@ def _field_valid(state: dict, key: str, registry: Registry) -> tuple[bool, str]:
             return False, f"PPT 文件不存在: {value}"
         if path.suffix.lower() not in PPT_EXTS:
             return False, f"PPT 后缀不支持: {path.suffix}（支持 {PPT_EXTS}）"
-        if not zipfile.is_zipfile(path):  # pptx 本质是 zip；损坏文件走 HITL 请用户重传（§5.1 异常处理）
+        if path.suffix.lower() == ".pptx" and not zipfile.is_zipfile(path):
+            # pptx 本质是 zip；损坏文件走 HITL 请用户重传（§5.1 异常处理）
+            # .ppt 为老二进制格式，不是 zip，不能据此判定损坏（§5.2 边界情况）
             return False, "PPT 文件已损坏，请重新上传"
         return True, ""
 

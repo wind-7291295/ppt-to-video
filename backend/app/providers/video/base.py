@@ -8,6 +8,7 @@ download_to() 将结果视频落盘。
 from __future__ import annotations
 
 import abc
+import math
 from dataclasses import dataclass, field
 from typing import Literal, Optional
 
@@ -20,12 +21,30 @@ class VideoResult:
     usage: dict = field(default_factory=dict)  # tokens / 计费进度等透传
 
 
+class ProviderFatalError(Exception):
+    """不可重试的 Provider 错误（鉴权失败 / 模型未开通 / 模型不存在等）。
+
+    节点收到该异常应立即停止本段重试，不再做指数退避。
+    """
+
+
 class VideoProvider(abc.ABC):
     name: str = "base"
 
     @abc.abstractmethod
-    def create_task(self, prompt: str, persona: str, bg: str, audio: str) -> str:
-        """提交单段生成任务，返回任务 id。"""
+    def create_task(self, prompt: str, persona: str, bg: str, audio: str,
+                    duration: Optional[float] = None) -> str:
+        """提交单段生成任务，返回任务 id。duration 为目标视频段时长（秒）。"""
+
+    @staticmethod
+    def clamp_duration(seconds: Optional[float], default: int = 8,
+                       minimum: int = 4, maximum: int = 15) -> int:
+        """按模型单段时长上下限取整裁剪（Seedance 2.0 合法区间 4~15s）。"""
+        if not seconds or seconds <= 0:
+            target = default
+        else:
+            target = math.ceil(seconds)
+        return max(minimum, min(maximum, target))
 
     @abc.abstractmethod
     def query_status(self, task_id: str) -> VideoResult:

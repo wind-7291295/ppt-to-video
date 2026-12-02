@@ -3,6 +3,7 @@ FROM python:3.11-slim
 # 宿主依赖（§11 / 附录 A：容器内置中文字体防渲染失真）
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libreoffice-writer \
+        libreoffice-impress \
         poppler-utils \
         ffmpeg \
         fonts-noto-cjk \

@@ -28,9 +28,44 @@ class PPTEmptyError(PPTError):
 
 
 def require_binaries() -> None:
-    for name in (settings.libreoffice_bin, settings.poppler_bin):
-        if not shutil.which(name):
-            raise PPTError(f"缺少依赖二进制: {name}（需安装 libreoffice / poppler-utils，宿主依赖见 §11）")
+    name = settings.libreoffice_bin
+    if not shutil.which(name):
+        raise PPTError(f"缺少依赖二进制: {name}（需安装 libreoffice，宿主依赖见 §11）")
+    if not shutil.which(settings.poppler_bin) and not _has_pymupdf():
+        raise PPTError(
+            f"缺少依赖二进制: {settings.poppler_bin}（需安装 poppler-utils，"
+            "或安装 pymupdf 作为 PDF 渲染兜底）"
+        )
+
+
+def _has_pymupdf() -> bool:
+    try:
+        import pymupdf  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _pdf_to_pngs(pdf_path: Path, base: Path, dpi: int) -> None:
+    """PDF → 逐页 PNG（page-001.png…）。优先 pdftoppm；缺失时用 PyMuPDF 兜底。
+
+    Windows 本地开发常常只有 LibreOffice、没有 poppler，此兜底让拆图流程可跑通，
+    输出命名与 pdftoppm 对齐（page-XXX.png），后续逻辑无需区分来源。
+    """
+    if shutil.which(settings.poppler_bin):
+        _run([settings.poppler_bin, "-png", "-r", str(dpi), str(pdf_path), str(base)])
+        return
+    import pymupdf
+
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        zoom = dpi / 72.0
+        matrix = pymupdf.Matrix(zoom, zoom)
+        for idx, page in enumerate(doc, start=1):
+            pix = page.get_pixmap(matrix=matrix, alpha=False)
+            pix.save(str(base.with_name(f"{base.name}-{idx:03d}.png")))
+    finally:
+        doc.close()
 
 
 def _run(cmd: list[str], cwd: str | None = None) -> None:
@@ -98,7 +133,7 @@ def convert_ppt_to_images(
 
         # 2) pdf → 逐页 PNG（180 DPI，3 位编号 page-001.png）
         base = workdir / "page"
-        _run([settings.poppler_bin, "-png", "-r", str(dpi), str(pdf_path), str(base)])
+        _pdf_to_pngs(pdf_path, base, dpi)
         images = sorted(
             [str(p) for p in workdir.glob("page-*.png")],
             key=lambda p: _page_sort_key(Path(p).name),
@@ -114,11 +149,15 @@ def convert_ppt_to_images(
 
         # 3) 备注
         notes = _read_notes(pptx_path)
-        return images, notes
+
+        # 4) 产物图片移出临时目录（返回的必须是 out_dir 下长期有效的路径）
+        moved: list[str] = []
+        for img in images:
+            dest = out_root / Path(img).name
+            shutil.move(str(img), str(dest))
+            moved.append(str(dest))
+        return moved, notes
     finally:
-        # 产物图片移入 out_dir 后再清理临时目录
-        for img in sorted(workdir.glob("page*.png")):
-            shutil.move(str(img), str(out_root / img.name))
         shutil.rmtree(workdir, ignore_errors=True)
 
 
