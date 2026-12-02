@@ -1,0 +1,43 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - SQLITE_PATH=/data/memory.db
+      - UPLOAD_DIR=/data/uploads
+      - ARTIFACT_DIR=/data/artifacts
+      - LIBREOFFICE_BIN=libreoffice
+      - POPPLER_BIN=pdftoppm
+      - FFMPEG_BIN=ffmpeg
+      - VIDEO_PROVIDER=seedance   # 默认 Seedance（即梦/火山方舟），可配置 kling/runway/veo
+      - TTS_PROVIDER=edge_tts
+      # 密钥仅存后端环境变量，严禁写入代码仓库（附录 B.1）
+      - ARK_API_KEY=${ARK_API_KEY:-}
+      - ARK_URL=${ARK_URL:-https://ark.cn-beijing.volces.com/api/v3}
+    volumes:
+      - ./data:/data                # 上传文件 + SQLite + 产物
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      - VITE_API_BASE=/api
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  redis_data:

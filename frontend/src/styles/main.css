@@ -1,0 +1,19 @@
+/* 全局兜底样式（§9.3：原生 HTML/CSS 布局兜底，Element Plus 增强） */
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; padding: 0; }
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  color: #303133;
+  background: #f5f7fa;
+}
+.page-card {
+  max-width: 900px;
+  margin: 0 auto;
+  background: #fff;
+  border-radius: 12px;
+  padding: 28px 32px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+}
+.section-title { font-size: 16px; font-weight: 600; margin: 18px 0 10px; color: #1f2d3d; }
+.hint { color: #909399; font-size: 12px; line-height: 1.6; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

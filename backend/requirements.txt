@@ -1,0 +1,24 @@
+# ===== Web 框架 =====
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.29
+
+# ===== 流程编排 =====
+langgraph>=0.2.0
+langgraph-checkpoint-sqlite>=1.0.0
+
+# ===== 数据 / 记忆 =====
+redis>=5.0
+sqlalchemy>=2.0          # langgraph sqlite checkpoint 依赖
+
+# ===== 文件解析 =====
+python-pptx>=0.6.23
+
+# ===== HTTP / 外部能力 =====
+httpx>=0.27
+python-multipart>=0.0.9   # FastAPI 文件上传
+
+# ===== TTS（默认本地 edge-tts）=====
+edge-tts>=6.1.10
+
+# ===== 测试 =====
+pytest>=8.0
